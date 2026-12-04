@@ -1,5 +1,23 @@
 # Guide: Exponential with React Router 7 and Remix
 
+**What this is.** The one-page tour of the package: setup, loaders, the `headers` export, previews and revalidation.
+**When to use it.** You want the whole picture in one read; the deep dives ([loaders.md](loaders.md),
+[headers.md](headers.md), [resource-routes.md](resource-routes.md), [caching.md](caching.md)) have the details.
+
+Quick example, the page route this guide builds:
+
+```ts
+import { data } from 'react-router';
+import { exponentialLoaderQuery, mergeHeaders } from '@exponentialcms/react-router';
+
+// import type { Route } from './+types/$';   (React Router's typegen)
+export async function loader({ request, params }: Route.LoaderArgs) {
+  const page = await exponentialLoaderQuery({ request }, client, PAGE, { alias: params['*'] ?? '' }, { cdn: 'cloudflare', previewDocument: PREVIEW });
+  return data(page.data, { headers: page.headers });
+}
+export const headers: Route.HeadersFunction = ({ loaderHeaders, parentHeaders }) => mergeHeaders(parentHeaders, loaderHeaders);
+```
+
 ## Setup
 
 Keep the client in a server-only module (`*.server.ts`), so neither an API key nor the site's address of a private
@@ -16,8 +34,12 @@ Pages that a CDN caches should be rendered with an anonymous client.
 ## Queries in loaders
 
 ```ts
+import { data } from 'react-router';
+import { exponentialLoaderQuery } from '@exponentialcms/react-router';
+
+// import type { Route } from './+types/$';
 export async function loader({ request, params }: Route.LoaderArgs) {
-  const page = await exponentialLoaderQuery({ request }, client, PAGE, { alias: params['*'] ?? '' }, { cdn: 'cloudflare' });
+  const page = await exponentialLoaderQuery<{ node: { name: string } | null }>({ request }, client, PAGE, { alias: params['*'] ?? '' }, { cdn: 'cloudflare' });
   if (!page.data.node) throw data(null, { status: 404, headers: page.headers });
   return data(page.data, { headers: page.headers });
 }
@@ -40,6 +62,9 @@ React Router takes the headers of the deepest route that exports `headers`. Merg
 parents' so a page is tagged with everything it shows:
 
 ```ts
+import { mergeHeaders } from '@exponentialcms/react-router';
+
+// import type { Route } from './+types/$';
 export const headers: Route.HeadersFunction = ({ loaderHeaders, parentHeaders }) => mergeHeaders(parentHeaders, loaderHeaders);
 ```
 
@@ -77,6 +102,8 @@ In the admin of Exponential, add a webhook end point with `Payload=event` pointi
 signing secret in `EXPONENTIAL_WEBHOOK_SECRET`. The resource route:
 
 ```ts
+import { webhookAction } from '@exponentialcms/react-router';
+
 export const action = webhookAction({ secret: process.env.EXPONENTIAL_WEBHOOK_SECRET!, invalidate: (tags) => cdn.purgeTags(tags) });
 ```
 

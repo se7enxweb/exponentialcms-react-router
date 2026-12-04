@@ -23,14 +23,43 @@ const TAG_HEADERS: { name: string; cdn: CdnName }[] = [
   { name: 'X-Exponential-Cache-Tags', cdn: 'exponential' },
 ];
 
-/** The name of the tag header of a CDN. */
+/**
+ * The name of the tag header of a CDN: `Cache-Tag` (cloudflare), `Surrogate-Key` (fastly), `Netlify-Cache-Tag`
+ * (netlify), `Edge-Cache-Tag` (akamai), `X-Exponential-Cache-Tags` (exponential, and any unknown name).
+ *
+ * @param cdn - The CDN.
+ *
+ * @example
+ * ```ts
+ * import { tagHeaderName } from '@exponentialcms/react-router';
+ *
+ * tagHeaderName('cloudflare'); // 'Cache-Tag'
+ * tagHeaderName('fastly');     // 'Surrogate-Key'
+ * ```
+ */
 export function tagHeaderName(cdn: CdnName): string {
   return TAG_HEADERS.find((h) => h.cdn === cdn)?.name ?? 'X-Exponential-Cache-Tags';
 }
 
 /**
- * The headers of a page from the purge tags of its answers: the tag header of the CDN, or, when the tags do not fit
- * into one header, no tags and `Cache-Control: no-store` (or `overflowCacheControl`).
+ * The headers of a page from the purge tags of its answers: the tag header of the CDN with every tag (prefixed),
+ * or, when the tags do not fit one header (16 000 characters), no tag header and `Cache-Control: no-store` (or
+ * `overflowCacheControl`). Built on the client's `applyCacheTags`.
+ *
+ * @param tags - The cache tags (ClientResult.cacheTags).
+ * @param cdn - The CDN whose header is written.
+ * @param prefix - Put in front of every tag (letters, digits, `_ . -`).
+ * @param overflowCacheControl - Cache-Control when the tags do not fit (default `no-store`).
+ *
+ * @example
+ * ```ts
+ * import { tagHeaders } from '@exponentialcms/react-router';
+ *
+ * const headers = tagHeaders(['ez-all', 'c312', 'l868'], 'cloudflare');
+ * headers.get('Cache-Tag'); // 'ez-all,c312,l868'
+ * const prefixed = tagHeaders(['c1'], 'fastly', 'shop-');
+ * prefixed.get('Surrogate-Key'); // 'shop-c1'
+ * ```
  */
 export function tagHeaders(tags: Iterable<string>, cdn: CdnName, prefix = '', overflowCacheControl?: string): Headers {
   const headers = new Headers();
@@ -100,18 +129,36 @@ function strictest(values: string[]): string {
 }
 
 /**
- * Merges the headers of several loaders (or a route and its parents) for the `headers` export of a route, by the
+ * Merges the headers of several loaders, or of a route and its parents, for the `headers` export of a route, by the
  * strictest rule:
- * - `private` or `no-store` in any Cache-Control, or any Set-Cookie, makes the page private (makePrivate): private,
- *   no-store, no tag header, no CDN cache header (CDN-Cache-Control, Surrogate-Control ...), Vary: Cookie; the cookies
- *   are kept;
- * - otherwise Cache-Control is the strictest of the values (no-cache wins; max-age and s-maxage compared separately),
- *   and so is each CDN cache header (CDN-Cache-Control and the others; a part without it counts with its
- *   Cache-Control, which the CDN falls back to); X-Accel-Expires takes the shortest;
- * - the tags of every tag header are joined; tags that do not fit give no-store;
- * - Vary is combined; other headers: the later one wins.
  *
- *   export const headers: HeadersFunction = ({ loaderHeaders, parentHeaders }) => mergeHeaders(parentHeaders, loaderHeaders);
+ * - `private` or `no-store` in any Cache-Control (or in any CDN cache header), or any `Set-Cookie`, makes the page
+ *   private: `private, no-store`, no tag header, no CDN cache header, `Vary: Cookie`; the cookies are kept.
+ * - Otherwise Cache-Control is the strictest of the values: `no-cache` wins; `max-age` and the shared lifetime
+ *   (`s-maxage`, or `max-age` where a part has none) are compared separately; `stale-while-revalidate` and
+ *   `stale-if-error` stay only when every part has them (the shortest); `must-revalidate` and `proxy-revalidate` when
+ *   any part has them; `immutable` only when every part has it.
+ * - Each CDN cache header (`CDN-Cache-Control` and the others) follows the same rule; a part without it counts with
+ *   its Cache-Control. `X-Accel-Expires` takes the shortest.
+ * - The tags of every tag header are joined; tags that do not fit give `no-store` and drop every tag and CDN header.
+ * - `Vary` is combined; any other header: the later part wins.
+ *
+ * @param all - Header sets in order, parents first (`null` and `undefined` are skipped).
+ *
+ * @example
+ * ```ts
+ * import { mergeHeaders } from '@exponentialcms/react-router';
+ *
+ * // import type { Route } from './+types/$';   (React Router's typegen)
+ * export const headers: Route.HeadersFunction = ({ loaderHeaders, parentHeaders }) => mergeHeaders(parentHeaders, loaderHeaders);
+ *
+ * const merged = mergeHeaders(
+ *   { 'Cache-Control': 'public, max-age=5, s-maxage=3600', 'Cache-Tag': 'c1' },
+ *   { 'Cache-Control': 's-maxage=60', 'Cache-Tag': 'c2' },
+ * );
+ * merged.get('Cache-Control'); // 'public, max-age=5, s-maxage=60'
+ * merged.get('Cache-Tag');     // 'c1,c2'
+ * ```
  */
 export function mergeHeaders(...all: (HeadersInit | null | undefined)[]): Headers {
   const parts = all.filter((init): init is HeadersInit => !!init).map((init) => new Headers(init));

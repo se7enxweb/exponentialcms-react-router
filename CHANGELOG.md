@@ -2,6 +2,9 @@
 
 ## 1.0.0 (not released yet)
 
+- Updated: documentation: a guide per topic, deep dives on loaders, headers and resource routes, Remix notes, an API
+  reference generated from TSDoc with an example for every export, and 8 runnable examples against a mock site;
+  CI type-checks every code block and runs the examples.
 - Added: `exponentialLoaderQuery()`: data and headers of a loader, the purge tags in the tag header of the CDN, and the
   draft (`previewDocument` with the token as a variable) as `private, no-store` with the preview cookie.
 - Added: `mergeHeaders()`, `tagHeaders()` and `tagHeaderName()` for the `headers` export of routes.

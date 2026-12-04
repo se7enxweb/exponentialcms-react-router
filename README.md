@@ -19,21 +19,24 @@ npm install @exponentialcms/client @exponentialcms/react-router
 ```ts
 // app/lib/exponential.server.ts
 import { createClient } from '@exponentialcms/client';
-export const client = createClient({ url: process.env.EXPONENTIAL_URL!, siteaccess: 'site' });
 
+export const client = createClient({ url: process.env['EXPONENTIAL_URL'] ?? 'https://www.example.com', siteaccess: 'site' });
+```
+
+```ts
 // app/routes/$.tsx
 import { data } from 'react-router';
 import { exponentialLoaderQuery, mergeHeaders } from '@exponentialcms/react-router';
-import type { Route } from './+types/$';
 import { client } from '~/lib/exponential.server';
+// import type { Route } from './+types/$';   (React Router's typegen)
 
-const PAGE = 'query ($alias: String!) { node(urlAlias: $alias) { name } }';
-const PREVIEW = 'query ($alias: String!, $token: String!) { preview(token: $token) { name } }';
+const PAGE_QUERY = 'query ($alias: String!) { node(urlAlias: $alias) { name } }';
+const PREVIEW_QUERY = 'query ($alias: String!, $token: String!) { node: preview(token: $token) { name } }';
 
 export async function loader({ request, params }: Route.LoaderArgs) {
-  const page = await exponentialLoaderQuery({ request }, client, PAGE, { alias: params['*'] ?? '' }, {
+  const page = await exponentialLoaderQuery({ request }, client, PAGE_QUERY, { alias: params['*'] ?? '' }, {
     cdn: 'cloudflare',
-    previewDocument: PREVIEW,
+    previewDocument: PREVIEW_QUERY,
   });
   return data(page.data, { headers: page.headers });
 }
@@ -43,25 +46,34 @@ export const headers: Route.HeadersFunction = ({ loaderHeaders, parentHeaders })
 
 The page gets `Cache-Tag: ez-all,c312,l868` (or `Surrogate-Key`, `Netlify-Cache-Tag`, `Edge-Cache-Tag`,
 `X-Exponential-Cache-Tags` by `cdn`). With the preview cookie, the loader runs `previewDocument` with the variables plus
-`token`, and the page gets `Cache-Control: private, no-store`, no tags, no CDN cache header and `Vary: Cookie`. In Remix, return
-`json(page.data, { headers: page.headers })`.
+`token`, and the page gets `Cache-Control: private, no-store`, no tags, no CDN cache header and `Vary: Cookie`. The
+preview query aliases `preview` as `node`, so the page reads the same shape either way. In Remix, return
+`json(page.data, { headers: page.headers })` ([docs/remix.md](docs/remix.md)).
 
 ## Webhook and previews (resource routes)
 
 ```ts
 // app/routes/api.revalidate.ts
 import { webhookAction } from '@exponentialcms/react-router';
+
 export const action = webhookAction({
-  secret: process.env.EXPONENTIAL_WEBHOOK_SECRET!,
+  secret: process.env['EXPONENTIAL_WEBHOOK_SECRET'] ?? 'set-me',
   invalidate: (tags) => cdn.purgeTags(tags),
 });
+```
 
+```ts
 // app/routes/api.preview.ts: /api/preview?token=<preview token>&to=/news/a
 import { previewLoader } from '@exponentialcms/react-router';
-export const loader = previewLoader({ client });
+import { client } from '~/lib/exponential.server';
 
+export const loader = previewLoader({ client });
+```
+
+```ts
 // app/routes/api.preview.exit.ts
 import { previewExitLoader } from '@exponentialcms/react-router';
+
 export const loader = previewExitLoader();
 ```
 
@@ -93,6 +105,45 @@ export const loader = previewExitLoader();
   `overflowCacheControl`).
 
 See [docs/guide.md](docs/guide.md) for the longer how-to.
+
+## Features
+
+- **Tagged loaders**: `exponentialLoaderQuery()` returns the data and the CDN tag header of the page (Cloudflare,
+  Fastly, Netlify, Akamai, or the server's own header), with prefixes for shared zones and a safe overflow.
+- **Draft previews** in the same loader: a preview document with the token as a variable, the page private.
+- **`mergeHeaders()`** for the `headers` export: the strictest caching rule of all routes, tags joined, private wins.
+- **Resource routes**: the webhook action that purges by tag (raw-byte signature check, body limit, de-duplication)
+  and the two preview loaders.
+- **No framework dependency**: structural types, so React Router 7 and Remix 2 both work.
+
+## Compatibility
+
+| | Supported | Tested in CI |
+|---|---|---|
+| Node.js | 20, 22, 24 | yes |
+| React Router 7 (framework mode) | yes | no (a stand-in that follows its rules) |
+| Remix 2 | yes | no |
+| Edge templates (Cloudflare, Vercel, Netlify) | yes: Web APIs only | no |
+| `@exponentialcms/client` | ^1.0.0 (peer) | yes |
+| ESM and CommonJS | yes | yes |
+
+## Documentation
+
+Start at **[docs/README.md](docs/README.md)** (reading paths for beginners, framework developers, ops and
+maintainers): [getting started](docs/getting-started.md), [installation](docs/installation.md),
+[configuration](docs/configuration.md), [API reference](docs/api-reference.md), [loaders](docs/loaders.md),
+[headers](docs/headers.md), [resource routes](docs/resource-routes.md), [caching](docs/caching.md),
+[SSR, prerendering and edge](docs/rendering-ssr-ssg-edge.md), [security](docs/security.md),
+[testing](docs/testing.md), [troubleshooting](docs/troubleshooting.md), and 8 runnable [examples](examples/README.md).
+
+## Development
+
+```bash
+npm ci
+npm run lint && npm run typecheck && npm test && npm run build && npm run docs:check && npm run examples
+```
+
+See [docs/maintainers.md](docs/maintainers.md).
 
 ## License
 

@@ -1,5 +1,7 @@
 # @exponentialcms/react-router
 
+[![CI](https://github.com/se7enxweb/exponentialcms-react-router/actions/workflows/ci.yml/badge.svg)](https://github.com/se7enxweb/exponentialcms-react-router/actions/workflows/ci.yml) [![Live integration](https://github.com/se7enxweb/exponentialcms-react-router/actions/workflows/live.yml/badge.svg)](https://github.com/se7enxweb/exponentialcms-react-router/actions/workflows/live.yml)
+
 [Exponential CMS](https://github.com/se7enxweb/exponential) integration for **React Router 7** (framework mode) and
 **Remix**: queries in loaders that return the purge tags of the page as headers, header merging for the `headers`
 export of a route, the webhook action of a resource route, and the draft preview loaders. TypeScript, ESM and

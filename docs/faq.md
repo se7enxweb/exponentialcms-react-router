@@ -26,4 +26,4 @@ browser must never get or store a public copy while previewing.
 
 **Which client version?** A current `@exponentialcms/client` (peer `^1.0.0`).
 
-**Is it free?** GNU GPL v2.0 or later.
+**Is it free?** GNU GPL v2.0 or later, GNU LGPL v2.1 or later, or MIT, at your choice (see [LICENSE](../LICENSE)).

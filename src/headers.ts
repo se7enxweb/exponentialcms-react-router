@@ -1,10 +1,20 @@
 /**
- * Cache headers of loaders and routes: the purge tags of a page in the header of the CDN, and drafts kept private.
+ * Cache headers of loaders and routes: the purge tags of a page in the header of the CDN, drafts kept private, and the
+ * merge of the headers of several loaders and parent routes by the strictest rule.
  */
 
-import { CacheTagOverflowError, cdnCacheTagHeaders, type CdnName } from '@exponentialcms/client';
+import {
+  CDN_CACHE_CONTROL_HEADERS,
+  CDN_TAG_HEADERS,
+  CacheTagOverflowError,
+  applyCacheTags,
+  cdnCacheTagHeaders,
+  isPrivateCacheControl,
+  makePrivate,
+  type CdnName,
+} from '@exponentialcms/client';
 
-/** The tag header of each CDN, and how its tags are joined. */
+/** The tag header of each CDN. */
 const TAG_HEADERS: { name: string; cdn: CdnName }[] = [
   { name: 'Cache-Tag', cdn: 'cloudflare' },
   { name: 'Surrogate-Key', cdn: 'fastly' },
@@ -13,8 +23,6 @@ const TAG_HEADERS: { name: string; cdn: CdnName }[] = [
   { name: 'X-Exponential-Cache-Tags', cdn: 'exponential' },
 ];
 
-export const PRIVATE = 'private, no-store';
-
 /** The name of the tag header of a CDN. */
 export function tagHeaderName(cdn: CdnName): string {
   return TAG_HEADERS.find((h) => h.cdn === cdn)?.name ?? 'X-Exponential-Cache-Tags';
@@ -22,64 +30,148 @@ export function tagHeaderName(cdn: CdnName): string {
 
 /**
  * The headers of a page from the purge tags of its answers: the tag header of the CDN, or, when the tags do not fit
- * into one header, `Cache-Control: public, max-age=<fallbackMaxAge>` and no tags.
+ * into one header, no tags and `Cache-Control: no-store` (or `overflowCacheControl`).
  */
-export function tagHeaders(tags: Iterable<string>, cdn: CdnName, prefix = '', fallbackMaxAge = 60): Headers {
-  try {
-    return new Headers(cdnCacheTagHeaders(tags, cdn, prefix));
-  } catch (error) {
-    if (!(error instanceof CacheTagOverflowError)) throw error;
-    return new Headers({ 'Cache-Control': `public, max-age=${Math.max(0, Math.floor(fallbackMaxAge))}` });
-  }
+export function tagHeaders(tags: Iterable<string>, cdn: CdnName, prefix = '', overflowCacheControl?: string): Headers {
+  const headers = new Headers();
+  const options: { cdn: CdnName; prefix: string; overflowCacheControl?: string } = { cdn, prefix };
+  if (overflowCacheControl !== undefined) options.overflowCacheControl = overflowCacheControl;
+  applyCacheTags(headers, tags, options);
+  return headers;
 }
 
-function maxAge(control: string): number {
-  const match = /(?:^|,)\s*(?:s-maxage|max-age)\s*=\s*(\d+)/i.exec(control);
-  return match ? Number(match[1]) : Number.POSITIVE_INFINITY;
+interface Directives {
+  flags: Set<string>;
+  values: Map<string, string>;
+}
+
+function parse(value: string): Directives {
+  const flags = new Set<string>();
+  const values = new Map<string, string>();
+  for (const part of value.split(',')) {
+    const [rawName, ...rest] = part.split('=');
+    const name = (rawName ?? '').trim().toLowerCase();
+    if (!name) continue;
+    if (rest.length > 0) values.set(name, rest.join('=').trim().replace(/^"|"$/g, ''));
+    else flags.add(name);
+  }
+  return { flags, values };
+}
+
+function seconds(d: Directives, name: string): number | undefined {
+  const raw = d.values.get(name);
+  if (raw === undefined || !/^\d+$/.test(raw)) return undefined;
+  return Number(raw);
+}
+
+function min(values: (number | undefined)[]): number | undefined {
+  const known = values.filter((v): v is number => v !== undefined);
+  return known.length === 0 ? undefined : Math.min(...known);
 }
 
 /**
- * Merges the headers of several loaders (or a route and its parents) for the `headers` export of a route:
- * - the tags of every tag header are joined (a page shows what all its loaders read);
- * - `private` or `no-store` anywhere wins, and then no tag header is sent (a draft never reaches a shared cache);
- * - otherwise the Cache-Control with the shortest max-age wins (the page is as fresh as its freshest part);
- * - other headers: the later one wins.
+ * The strictest of several Cache-Control values (none of them private or no-store): no-cache wins; otherwise the
+ * shortest max-age for browsers and, separately, the shortest shared lifetime (s-maxage, or max-age where a value has
+ * none) for shared caches; stale-while-revalidate and stale-if-error only when every value allows them (the shortest);
+ * must-revalidate and proxy-revalidate when any value asks for it; immutable only when every value says so.
+ */
+function strictest(values: string[]): string {
+  const all = values.map(parse);
+  if (all.some((d) => d.flags.has('no-cache'))) {
+    return 'no-cache';
+  }
+  const out: string[] = [];
+  if (all.some((d) => d.flags.has('public'))) out.push('public');
+  const browser = all.map((d) => seconds(d, 'max-age'));
+  const shared = all.map((d) => seconds(d, 's-maxage') ?? seconds(d, 'max-age'));
+  const maxAge = browser.every((v) => v === undefined) ? undefined : min(browser);
+  const sMaxAge = all.some((d) => d.values.has('s-maxage')) ? min(shared) : undefined;
+  if (maxAge !== undefined) out.push(`max-age=${maxAge}`);
+  if (sMaxAge !== undefined && sMaxAge !== maxAge) out.push(`s-maxage=${sMaxAge}`);
+  for (const name of ['stale-while-revalidate', 'stale-if-error']) {
+    const each = all.map((d) => seconds(d, name));
+    if (each.every((v) => v !== undefined)) out.push(`${name}=${min(each)}`);
+  }
+  for (const flag of ['must-revalidate', 'proxy-revalidate']) {
+    if (all.some((d) => d.flags.has(flag))) out.push(flag);
+  }
+  if (all.every((d) => d.flags.has('immutable'))) out.push('immutable');
+  return out.join(', ');
+}
+
+/**
+ * Merges the headers of several loaders (or a route and its parents) for the `headers` export of a route, by the
+ * strictest rule:
+ * - `private` or `no-store` in any Cache-Control, or any Set-Cookie, makes the page private (makePrivate): private,
+ *   no-store, no tag header, no CDN cache header (CDN-Cache-Control, Surrogate-Control ...), Vary: Cookie; the cookies
+ *   are kept;
+ * - otherwise Cache-Control is the strictest of the values (no-cache wins; max-age and s-maxage compared separately),
+ *   and so is each CDN cache header (CDN-Cache-Control and the others; a part without it counts with its
+ *   Cache-Control, which the CDN falls back to); X-Accel-Expires takes the shortest;
+ * - the tags of every tag header are joined; tags that do not fit give no-store;
+ * - Vary is combined; other headers: the later one wins.
  *
  *   export const headers: HeadersFunction = ({ loaderHeaders, parentHeaders }) => mergeHeaders(parentHeaders, loaderHeaders);
  */
 export function mergeHeaders(...all: (HeadersInit | null | undefined)[]): Headers {
+  const parts = all.filter((init): init is HeadersInit => !!init).map((init) => new Headers(init));
   const out = new Headers();
   const tags = new Map<string, string[]>();
-  const controls: string[] = [];
-  for (const init of all) {
-    if (!init) continue;
-    new Headers(init).forEach((value, key) => {
-      const known = TAG_HEADERS.find((h) => h.name.toLowerCase() === key);
-      if (known) {
-        tags.set(known.name, [...(tags.get(known.name) ?? []), ...value.split(/[\s,]+/).filter(Boolean)]);
-      } else if (key === 'cache-control') {
-        controls.push(value);
+  const vary = new Map<string, string>();
+  let cookies = false;
+  for (const headers of parts) {
+    headers.forEach((value, key) => {
+      const tagHeader = TAG_HEADERS.find((h) => h.name.toLowerCase() === key);
+      if (tagHeader) {
+        tags.set(tagHeader.name, [...(tags.get(tagHeader.name) ?? []), ...value.split(/[\s,]+/).filter(Boolean)]);
       } else if (key === 'set-cookie') {
+        cookies = true;
         out.append(key, value);
+      } else if (key === 'vary') {
+        for (const name of value.split(',').map((n) => n.trim()).filter(Boolean)) if (!vary.has(name.toLowerCase())) vary.set(name.toLowerCase(), name);
+      } else if (key === 'cache-control' || CDN_CACHE_CONTROL_HEADERS.some((h) => h.toLowerCase() === key)) {
+        // merged below
       } else {
         out.set(key, value);
       }
     });
   }
-  if (controls.some((c) => /\b(private|no-store)\b/i.test(c))) {
-    out.set('Cache-Control', PRIVATE);
+  if (vary.size > 0) out.set('Vary', vary.has('*') ? '*' : [...vary.values()].join(', '));
+  const controls = parts.map((h) => h.get('Cache-Control')).filter((v): v is string => v !== null);
+  if (cookies || controls.some((c) => isPrivateCacheControl(c))) {
+    makePrivate(out);
     return out;
   }
-  const control = controls.reduce<string | undefined>((best, c) => (best === undefined || maxAge(c) < maxAge(best) ? c : best), undefined);
-  if (control !== undefined) out.set('Cache-Control', control);
+  if (controls.length > 0) {
+    const merged = strictest(controls);
+    if (merged) out.set('Cache-Control', merged);
+  }
+  for (const name of CDN_CACHE_CONTROL_HEADERS) {
+    if (!parts.some((h) => h.has(name))) continue;
+    if (name === 'X-Accel-Expires') {
+      const values = parts.map((h) => h.get(name)).filter((v): v is string => v !== null && /^\s*\d+\s*$/.test(v)).map(Number);
+      if (values.length > 0) out.set(name, String(Math.min(...values)));
+      continue;
+    }
+    // a part without this header is cached by the CDN after its Cache-Control
+    const values = parts.map((h) => h.get(name) ?? h.get('Cache-Control')).filter((v): v is string => v !== null);
+    if (values.some((v) => isPrivateCacheControl(v))) {
+      makePrivate(out);
+      return out;
+    }
+    const merged = strictest(values);
+    if (merged) out.set(name, merged);
+  }
   for (const [name, values] of tags) {
     const cdn = TAG_HEADERS.find((h) => h.name === name)?.cdn ?? 'exponential';
     try {
       for (const [header, value] of Object.entries(cdnCacheTagHeaders(values, cdn))) out.set(header, value);
     } catch (error) {
       if (!(error instanceof CacheTagOverflowError)) throw error;
-      const fallback = 'public, max-age=60';
-      if (control === undefined || maxAge(control) > 60) out.set('Cache-Control', fallback);
+      // no purge could reach the page: nothing may keep it
+      for (const header of [...CDN_CACHE_CONTROL_HEADERS, ...CDN_TAG_HEADERS]) out.delete(header);
+      out.set('Cache-Control', 'no-store');
+      return out;
     }
   }
   return out;

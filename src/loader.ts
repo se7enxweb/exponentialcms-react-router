@@ -3,8 +3,8 @@
  * CDN or keep a draft private.
  */
 
-import { PREVIEW_COOKIE, previewTokenFromRequest, readCookie, type CdnName, type ExponentialClient, type TypedDocument } from '@exponentialcms/client';
-import { PRIVATE, tagHeaders } from './headers.js';
+import { PREVIEW_COOKIE, makePrivate, previewTokenFromRequest, readCookie, type CdnName, type ExponentialClient, type TypedDocument } from '@exponentialcms/client';
+import { tagHeaders } from './headers.js';
 
 /** What the helpers read of LoaderFunctionArgs / ActionFunctionArgs (structural: no import of react-router). */
 export interface LoaderArgsLike {
@@ -25,8 +25,17 @@ export interface LoaderQueryOptions<TPreviewVariables extends Record<string, unk
    * it, a preview request runs the normal document (still private, no-store).
    */
   previewDocument?: TypedDocument<unknown, TPreviewVariables> | string;
-  /** Seconds a page may be cached when its tags do not fit into one header (default 60). */
-  fallbackMaxAge?: number;
+  /**
+   * Cache-Control when the tags do not fit into one header (default no-store: nothing caches a page a purge cannot
+   * reach). Give e.g. 'public, max-age=60' only if a minute of stale content is acceptable.
+   */
+  overflowCacheControl?: string;
+  /**
+   * Add Vary: Cookie to public answers too (default false). Previews always get it. Vary: Cookie keeps a browser or
+   * proxy from answering a preview request with a stored public page, but splits a shared cache by every cookie;
+   * most CDNs ignore it and need a rule that bypasses the cache for the preview cookie instead.
+   */
+  varyOnCookie?: boolean;
 }
 
 export interface LoaderQueryResult<TData> {
@@ -41,8 +50,8 @@ export interface LoaderQueryResult<TData> {
 
 /**
  * Runs a query for a loader and returns its data with the headers of the page: the purge tags in the tag header of
- * the CDN, or, with the preview cookie, `Cache-Control: private, no-store` and the draft (`previewDocument` with the
- * token). The visitor's cookies never go to the API.
+ * the CDN, or, with the preview cookie, a private answer (private, no-store, no tag or CDN cache header, Vary: Cookie)
+ * and the draft (`previewDocument` with the token). The visitor's cookies never go to the API.
  *
  *   export async function loader({ request, params }: Route.LoaderArgs) {
  *     const page = await exponentialLoaderQuery({ request }, client, PAGE, { alias: params['*'] ?? '' }, {
@@ -66,12 +75,16 @@ export async function exponentialLoaderQuery<TData = unknown, TVariables extends
       token !== undefined && options.previewDocument !== undefined
         ? await client.execute<TData>(options.previewDocument as string, { ...(variables ?? {}), token })
         : await client.execute<TData, TVariables>(document, variables);
-    return { data: result.data, headers: new Headers({ 'Cache-Control': PRIVATE }), cacheTags: [], preview: true };
+    const headers = new Headers();
+    makePrivate(headers);
+    return { data: result.data, headers, cacheTags: [], preview: true };
   }
   const result = await client.execute<TData, TVariables>(document, variables);
+  const headers = tagHeaders(result.cacheTags, options.cdn ?? 'exponential', options.prefix ?? '', options.overflowCacheControl);
+  if (options.varyOnCookie) headers.append('Vary', 'Cookie');
   return {
     data: result.data,
-    headers: tagHeaders(result.cacheTags, options.cdn ?? 'exponential', options.prefix ?? '', options.fallbackMaxAge ?? 60),
+    headers,
     cacheTags: result.cacheTags,
     preview: false,
   };

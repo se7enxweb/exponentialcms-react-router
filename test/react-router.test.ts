@@ -63,36 +63,94 @@ test('with the preview cookie: the draft document with the token, private and no
   assert.equal(custom.preview, true);
 });
 
-test('too many tags: no tag header and a short max-age', async () => {
+test('too many tags: no tag header and no-store, unless the caller opts in', async () => {
   const many = Array.from({ length: 3000 }, (_, i) => `c${i}`).join(' ');
   const { client } = siteClient(many);
-  const page = await exponentialLoaderQuery({ request: new Request('https://x/') }, client, PAGE, { alias: 'a' }, { cdn: 'cloudflare', fallbackMaxAge: 20 });
+  const page = await exponentialLoaderQuery({ request: new Request('https://x/') }, client, PAGE, { alias: 'a' }, { cdn: 'cloudflare' });
   assert.equal(page.headers.get('Cache-Tag'), null);
-  assert.equal(page.headers.get('Cache-Control'), 'public, max-age=20');
+  assert.equal(page.headers.get('Cache-Control'), 'no-store');
+  const optIn = await exponentialLoaderQuery({ request: new Request('https://x/') }, client, PAGE, { alias: 'a' }, { cdn: 'cloudflare', overflowCacheControl: 'public, max-age=20' });
+  assert.equal(optIn.headers.get('Cache-Control'), 'public, max-age=20');
   assert.equal(tagHeaderName('akamai'), 'Edge-Cache-Tag');
   assert.equal(tagHeaders(['c1'], 'netlify').get('Netlify-Cache-Tag'), 'c1');
 });
 
-test('mergeHeaders: tags joined, private wins, shortest max-age, later headers win', () => {
+test('Vary: Cookie on previews always, on public answers when asked', async () => {
+  const { client } = siteClient();
+  const preview = await exponentialLoaderQuery({ request: new Request('https://x/', { headers: { Cookie: 'exp_preview=t' } }) }, client, PAGE, { alias: 'a' });
+  assert.equal(preview.headers.get('Vary'), 'Cookie');
+  const plain = await exponentialLoaderQuery({ request: new Request('https://x/') }, client, PAGE, { alias: 'a' });
+  assert.equal(plain.headers.get('Vary'), null);
+  const varied = await exponentialLoaderQuery({ request: new Request('https://x/') }, client, PAGE, { alias: 'a' }, { varyOnCookie: true });
+  assert.equal(varied.headers.get('Vary'), 'Cookie');
+});
+
+test('mergeHeaders: tags joined, Vary combined, later headers win', () => {
   const merged = mergeHeaders(
-    { 'Cache-Tag': 'ez-all,c1', 'Cache-Control': 'public, max-age=300', 'X-A': '1' },
-    new Headers({ 'Cache-Tag': 'c2,c1', 'Cache-Control': 'public, s-maxage=60', 'X-A': '2' }),
+    { 'Cache-Tag': 'ez-all,c1', 'X-A': '1', Vary: 'Accept-Encoding' },
+    new Headers({ 'Cache-Tag': 'c2,c1', 'X-A': '2', Vary: 'Accept-Language, accept-encoding' }),
     undefined,
     [['Surrogate-Key', 'a b']],
   );
   assert.equal(merged.get('Cache-Tag'), 'ez-all,c1,c2');
   assert.equal(merged.get('Surrogate-Key'), 'a b');
-  assert.equal(merged.get('Cache-Control'), 'public, s-maxage=60');
   assert.equal(merged.get('X-A'), '2');
-  const draft = mergeHeaders({ 'Cache-Tag': 'c1', 'Cache-Control': 'public, max-age=60' }, { 'Cache-Control': 'private, no-store' });
+  assert.equal(merged.get('Vary'), 'Accept-Encoding, Accept-Language');
+  assert.equal(mergeHeaders().get('Cache-Control'), null);
+});
+
+test('mergeHeaders: the strictest Cache-Control, max-age and s-maxage compared separately', () => {
+  const cc = (...values: string[]) => mergeHeaders(...values.map((v) => ({ 'Cache-Control': v }))).get('Cache-Control');
+  assert.equal(cc('public, max-age=5, s-maxage=3600', 's-maxage=60'), 'public, max-age=5, s-maxage=60');
+  assert.equal(cc('no-cache', 'public, max-age=300'), 'no-cache');
+  assert.equal(cc('public, max-age=300', 'public, max-age=0'), 'public, max-age=0');
+  assert.equal(cc('public, max-age=300', 'public, s-maxage=3600'), 'public, max-age=300', 'the shared lifetime of the first is its max-age');
+  assert.equal(cc('public, max-age=60, stale-while-revalidate=30', 'public, max-age=120, stale-while-revalidate=10'), 'public, max-age=60, stale-while-revalidate=10');
+  assert.equal(cc('public, max-age=60, stale-while-revalidate=30', 'public, max-age=120'), 'public, max-age=60', 'swr only when every part allows it');
+  assert.equal(cc('public, max-age=60, immutable', 'public, max-age=60, must-revalidate'), 'public, max-age=60, must-revalidate');
+});
+
+test('mergeHeaders: private, no-store or a cookie make the page private and drop every CDN header', () => {
+  const draft = mergeHeaders(
+    { 'Cache-Tag': 'c1', 'Cache-Control': 'public, max-age=60', 'CDN-Cache-Control': 'max-age=3600', 'Surrogate-Control': 'max-age=3600', 'Vercel-CDN-Cache-Control': 'max-age=60' },
+    { 'Cache-Control': 'private, no-store', Vary: 'Cookie' },
+  );
   assert.equal(draft.get('Cache-Control'), 'private, no-store');
   assert.equal(draft.get('Cache-Tag'), null, 'a private page carries no tags');
-  const many = mergeHeaders({ 'Cache-Tag': Array.from({ length: 2500 }, (_, i) => `c${i}`).join(',') }, { 'Cache-Tag': Array.from({ length: 2500 }, (_, i) => `l${i}`).join(',') });
+  assert.equal(draft.get('CDN-Cache-Control'), null, 'the parent CDN-Cache-Control does not survive a preview child');
+  assert.equal(draft.get('Surrogate-Control'), null);
+  assert.equal(draft.get('Vercel-CDN-Cache-Control'), null);
+  assert.equal(draft.get('Vary'), 'Cookie');
+  const cookie = mergeHeaders({ 'Cache-Control': 'public, max-age=60', 'Cache-Tag': 'c1' }, [['Set-Cookie', 'a=1'], ['Set-Cookie', 'b=2']]);
+  assert.equal(cookie.get('Cache-Control'), 'private, no-store', 'a page that sets a cookie is private');
+  assert.deepEqual(cookie.getSetCookie(), ['a=1', 'b=2']);
+  assert.equal(cookie.get('Cache-Tag'), null);
+  const cdnPrivate = mergeHeaders({ 'Cache-Control': 'public, max-age=60' }, { 'Cache-Control': 'public, max-age=60', 'CDN-Cache-Control': 'private' });
+  assert.equal(cdnPrivate.get('Cache-Control'), 'private, no-store');
+});
+
+test('mergeHeaders: CDN cache headers by the same rule; a part without one counts with its Cache-Control', () => {
+  const merged = mergeHeaders(
+    { 'Cache-Control': 'public, max-age=60', 'CDN-Cache-Control': 'max-age=3600' },
+    { 'Cache-Control': 'public, max-age=30' },
+    { 'Cache-Control': 'public, max-age=300', 'X-Accel-Expires': '600' },
+    { 'Cache-Control': 'public, max-age=300', 'X-Accel-Expires': '120' },
+  );
+  assert.equal(merged.get('Cache-Control'), 'public, max-age=30');
+  assert.equal(merged.get('CDN-Cache-Control'), 'public, max-age=30', 'the CDN keeps the page no longer than its freshest part');
+  assert.equal(merged.get('X-Accel-Expires'), '120');
+  const noCache = mergeHeaders({ 'CDN-Cache-Control': 'max-age=3600' }, { 'CDN-Cache-Control': 'no-cache' });
+  assert.equal(noCache.get('CDN-Cache-Control'), 'no-cache');
+});
+
+test('mergeHeaders: tags that do not fit give no-store and no CDN header', () => {
+  const many = mergeHeaders(
+    { 'Cache-Control': 'public, max-age=60', 'CDN-Cache-Control': 'max-age=600', 'Cache-Tag': Array.from({ length: 2500 }, (_, i) => `c${i}`).join(',') },
+    { 'Cache-Tag': Array.from({ length: 2500 }, (_, i) => `l${i}`).join(',') },
+  );
   assert.equal(many.get('Cache-Tag'), null);
-  assert.equal(many.get('Cache-Control'), 'public, max-age=60');
-  const cookies = mergeHeaders([['Set-Cookie', 'a=1']], [['Set-Cookie', 'b=2']]);
-  assert.deepEqual(cookies.getSetCookie(), ['a=1', 'b=2']);
-  assert.equal(mergeHeaders().get('Cache-Control'), null);
+  assert.equal(many.get('Cache-Control'), 'no-store');
+  assert.equal(many.get('CDN-Cache-Control'), null);
 });
 
 test('webhookAction: POST only, raw body, signature, limit', async () => {
@@ -125,4 +183,20 @@ test('previewLoader and previewExitLoader', async () => {
   const exit = await previewExitLoader()({ request: new Request('https://www.example.com/api/preview/exit?to=/b') });
   assert.equal(exit.headers.get('Location'), '/b');
   assert.match(exit.headers.get('Set-Cookie') ?? '', /Max-Age=0/);
+});
+
+test('webhookAction: 405 with Allow, streamed bodies above the limit, limit checked at build time', async () => {
+  const action = webhookAction({ secret: 's', invalidate: () => undefined, limitBytes: 500 });
+  const get = await action({ request: new Request('https://x/api/revalidate') });
+  assert.equal(get.headers.get('Allow'), 'POST');
+  const stream = new ReadableStream<Uint8Array>({
+    start(c) {
+      for (let i = 0; i < 3; i++) c.enqueue(new Uint8Array(300));
+      c.close();
+    },
+  });
+  assert.equal((await action({ request: new Request('https://x/', { method: 'POST', body: stream, duplex: 'half' } as RequestInit) })).status, 413);
+  for (const bad of [Number.NaN, 0, -3, 1.5]) {
+    assert.throws(() => webhookAction({ secret: 's', invalidate: () => undefined, limitBytes: bad }), TypeError);
+  }
 });

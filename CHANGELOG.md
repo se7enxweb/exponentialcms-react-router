@@ -6,3 +6,9 @@
   draft (`previewDocument` with the token as a variable) as `private, no-store` with the preview cookie.
 - Added: `mergeHeaders()`, `tagHeaders()` and `tagHeaderName()` for the `headers` export of routes.
 - Added: `webhookAction()`, `previewLoader()` and `previewExitLoader()` for resource routes.
+- Updated: `mergeHeaders()` takes the strictest of all parts: a private part or a `Set-Cookie` makes the page private
+  and drops every CDN cache header (`makePrivate` of the client); Cache-Control and each CDN cache header are merged
+  with `no-cache` winning and `max-age`/`s-maxage` compared separately; Vary is combined.
+- Updated: previews get `Vary: Cookie` and no CDN cache header; tags that do not fit give `no-store`
+  (`overflowCacheControl` replaces `fallbackMaxAge`); `varyOnCookie` for public answers; the webhook action verifies
+  over the exact bytes through the client's receiver and checks `limitBytes` when it is built.

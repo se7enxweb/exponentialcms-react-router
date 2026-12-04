@@ -27,7 +27,8 @@ export async function loader({ request, params }: Route.LoaderArgs) {
 
 - `data`: the data of the answer;
 - `headers`: the tag header of the CDN (`cdn`: `exponential` by default, `cloudflare`, `fastly`, `netlify`, `akamai`),
-  or `Cache-Control: private, no-store` for a preview;
+  or, for a preview, a private answer (`private, no-store`, no tag or CDN cache header, `Vary: Cookie`); tags that do
+  not fit into one header give `no-store` (`overflowCacheControl` to opt in to a short public max-age);
 - `cacheTags`: the purge tags (empty for a preview);
 - `preview`: true when the request carried the preview cookie.
 
@@ -42,8 +43,18 @@ parents' so a page is tagged with everything it shows:
 export const headers: Route.HeadersFunction = ({ loaderHeaders, parentHeaders }) => mergeHeaders(parentHeaders, loaderHeaders);
 ```
 
-`mergeHeaders` joins the tags of every tag header, picks the Cache-Control with the shortest max-age, and lets
-`private` or `no-store` win; a private page carries no tag header. Set your own Cache-Control (for example
+`mergeHeaders` takes the strictest of all parts:
+
+- `private` or `no-store` in any Cache-Control (or in any CDN cache header), or any `Set-Cookie`, make the page
+  private: `private, no-store`, no tag header, no CDN cache header, `Vary: Cookie`; the cookies are kept.
+- Otherwise Cache-Control is the strictest value: `no-cache` wins; `max-age` (browsers) and the shared lifetime
+  (`s-maxage`, or `max-age` where a part has none) are compared separately, so `public, max-age=5, s-maxage=3600` and
+  `s-maxage=60` give `public, max-age=5, s-maxage=60`; `stale-while-revalidate` and `stale-if-error` stay only when
+  every part allows them.
+- Each CDN cache header (`CDN-Cache-Control`, `Cloudflare-CDN-Cache-Control`, `Vercel-CDN-Cache-Control`,
+  `Netlify-CDN-Cache-Control`, `Surrogate-Control`, `Edge-Control`) follows the same rule; a part without it counts
+  with its Cache-Control, which the CDN falls back to. `X-Accel-Expires` takes the shortest.
+- The tags of every tag header are joined (too many: `no-store`); `Vary` is combined; other headers: the later wins. Set your own Cache-Control (for example
 `public, s-maxage=3600, stale-while-revalidate=60`) in the loader headers or in a parent's `headers`.
 
 ## Previews

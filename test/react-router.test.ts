@@ -1,0 +1,128 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createClient, signWebhook } from '@exponentialcms/client';
+import { exponentialLoaderQuery, mergeHeaders, previewExitLoader, previewLoader, tagHeaderName, tagHeaders, webhookAction } from '../src/index.js';
+
+function siteClient(tags = 'ez-all, c1, l2') {
+  const calls: { query: string; variables: Record<string, unknown>; headers: Record<string, string> }[] = [];
+  const client = createClient({
+    url: 'https://cms.example.com',
+    retry: false,
+    fetch: async (_url, init) => {
+      const body = JSON.parse(String(init.body)) as { query: string; variables?: Record<string, unknown> };
+      calls.push({ query: body.query, variables: body.variables ?? {}, headers: init.headers as Record<string, string> });
+      return new Response(JSON.stringify({ data: { node: { name: body.query.includes('preview') ? 'draft' : 'live' } } }), {
+        headers: { 'Content-Type': 'application/json', 'X-Exponential-Cache-Tags': tags },
+      });
+    },
+  });
+  return { client, calls };
+}
+
+const PAGE = 'query ($alias: String!) { node(urlAlias: $alias) { name } }';
+const PREVIEW = 'query ($alias: String!, $token: String!) { preview(token: $token) { name } }';
+
+test('a loader query: data, the tag header of the CDN, cookies never sent', async () => {
+  const { client, calls } = siteClient();
+  const request = new Request('https://www.example.com/news', { headers: { Cookie: 'theme=dark; eZSESSID=abc' } });
+  const page = await exponentialLoaderQuery({ request, params: {} }, client, PAGE, { alias: 'news' }, { cdn: 'cloudflare' });
+  assert.deepEqual(page.data, { node: { name: 'live' } });
+  assert.equal(page.preview, false);
+  assert.equal(page.headers.get('Cache-Tag'), 'ez-all,c1,l2');
+  assert.deepEqual(page.cacheTags, ['ez-all', 'c1', 'l2']);
+  assert.equal(calls[0]?.headers['Cookie'], undefined, 'the visitor cookies stay on the site');
+  const plain = await exponentialLoaderQuery({ request: new Request('https://x/') }, client, PAGE, { alias: 'a' });
+  assert.equal(plain.headers.get('X-Exponential-Cache-Tags'), 'ez-all c1 l2', 'default: the exponential header');
+  const prefixed = await exponentialLoaderQuery({ request: new Request('https://x/') }, client, PAGE, { alias: 'a' }, { cdn: 'fastly', prefix: 's_' });
+  assert.equal(prefixed.headers.get('Surrogate-Key'), 's_ez-all s_c1 s_l2');
+});
+
+test('with the preview cookie: the draft document with the token, private and no tags', async () => {
+  const { client, calls } = siteClient();
+  const request = new Request('https://www.example.com/news', { headers: { Cookie: 'exp_preview=tok.123' } });
+  const page = await exponentialLoaderQuery({ request }, client, PAGE, { alias: 'news' }, { previewDocument: PREVIEW, cdn: 'cloudflare' });
+  assert.equal(page.preview, true);
+  assert.deepEqual(page.data, { node: { name: 'draft' } });
+  assert.deepEqual(calls[0]?.variables, { alias: 'news', token: 'tok.123' }, 'the token is a variable, never pasted into the document');
+  assert.equal(page.headers.get('Cache-Control'), 'private, no-store');
+  assert.equal(page.headers.get('Cache-Tag'), null);
+  assert.deepEqual(page.cacheTags, []);
+  // no preview document, or a malformed token: the normal document, still private
+  const without = await exponentialLoaderQuery({ request }, client, PAGE, { alias: 'news' });
+  assert.equal(without.headers.get('Cache-Control'), 'private, no-store');
+  const bad = await exponentialLoaderQuery(
+    { request: new Request('https://x/', { headers: { Cookie: 'exp_preview=<script>' } }) },
+    client,
+    PAGE,
+    { alias: 'x' },
+    { previewDocument: PREVIEW },
+  );
+  assert.equal(bad.headers.get('Cache-Control'), 'private, no-store');
+  assert.equal(calls.at(-1)?.query, PAGE);
+  const custom = await exponentialLoaderQuery({ request: new Request('https://x/', { headers: { Cookie: 'p=t' } }) }, client, PAGE, { alias: 'x' }, { previewCookie: 'p' });
+  assert.equal(custom.preview, true);
+});
+
+test('too many tags: no tag header and a short max-age', async () => {
+  const many = Array.from({ length: 3000 }, (_, i) => `c${i}`).join(' ');
+  const { client } = siteClient(many);
+  const page = await exponentialLoaderQuery({ request: new Request('https://x/') }, client, PAGE, { alias: 'a' }, { cdn: 'cloudflare', fallbackMaxAge: 20 });
+  assert.equal(page.headers.get('Cache-Tag'), null);
+  assert.equal(page.headers.get('Cache-Control'), 'public, max-age=20');
+  assert.equal(tagHeaderName('akamai'), 'Edge-Cache-Tag');
+  assert.equal(tagHeaders(['c1'], 'netlify').get('Netlify-Cache-Tag'), 'c1');
+});
+
+test('mergeHeaders: tags joined, private wins, shortest max-age, later headers win', () => {
+  const merged = mergeHeaders(
+    { 'Cache-Tag': 'ez-all,c1', 'Cache-Control': 'public, max-age=300', 'X-A': '1' },
+    new Headers({ 'Cache-Tag': 'c2,c1', 'Cache-Control': 'public, s-maxage=60', 'X-A': '2' }),
+    undefined,
+    [['Surrogate-Key', 'a b']],
+  );
+  assert.equal(merged.get('Cache-Tag'), 'ez-all,c1,c2');
+  assert.equal(merged.get('Surrogate-Key'), 'a b');
+  assert.equal(merged.get('Cache-Control'), 'public, s-maxage=60');
+  assert.equal(merged.get('X-A'), '2');
+  const draft = mergeHeaders({ 'Cache-Tag': 'c1', 'Cache-Control': 'public, max-age=60' }, { 'Cache-Control': 'private, no-store' });
+  assert.equal(draft.get('Cache-Control'), 'private, no-store');
+  assert.equal(draft.get('Cache-Tag'), null, 'a private page carries no tags');
+  const many = mergeHeaders({ 'Cache-Tag': Array.from({ length: 2500 }, (_, i) => `c${i}`).join(',') }, { 'Cache-Tag': Array.from({ length: 2500 }, (_, i) => `l${i}`).join(',') });
+  assert.equal(many.get('Cache-Tag'), null);
+  assert.equal(many.get('Cache-Control'), 'public, max-age=60');
+  const cookies = mergeHeaders([['Set-Cookie', 'a=1']], [['Set-Cookie', 'b=2']]);
+  assert.deepEqual(cookies.getSetCookie(), ['a=1', 'b=2']);
+  assert.equal(mergeHeaders().get('Cache-Control'), null);
+});
+
+test('webhookAction: POST only, raw body, signature, limit', async () => {
+  const dropped: string[] = [];
+  const action = webhookAction({ secret: 's', invalidate: (tags) => void dropped.push(...tags), limitBytes: 500 });
+  const body = JSON.stringify({ data: { contentEvent: { id: '1', time: 't', event: 'publish', objectId: 3, nodeIds: [5] } }, extensions: {} });
+  const ts = String(Math.floor(Date.now() / 1000));
+  const signed = (b: string, sig: string) =>
+    new Request('https://x/api/revalidate', { method: 'POST', body: b, headers: { 'X-Exponential-Timestamp': ts, 'X-Exponential-Signature': sig } });
+  assert.equal((await action({ request: signed(body, await signWebhook('s', ts, body)), params: {} })).status, 204);
+  assert.deepEqual(dropped, ['c3', 'l5']);
+  assert.equal((await action({ request: signed(body, await signWebhook('x', ts, body)) })).status, 401);
+  assert.equal((await action({ request: new Request('https://x/api/revalidate') })).status, 405);
+  assert.equal((await action({ request: signed('x'.repeat(600), 'v1=x') })).status, 413);
+  const used = signed(body, await signWebhook('s', ts, body));
+  await used.text();
+  assert.equal((await action({ request: used })).status, 500);
+});
+
+test('previewLoader and previewExitLoader', async () => {
+  const client = { request: async <T>(_d: string, v?: Record<string, unknown>) => ({ preview: v?.['token'] === 'good' ? { id: 1 } : null }) as T };
+  const loader = previewLoader({ client });
+  const ok = await loader({ request: new Request('https://www.example.com/api/preview?token=good&to=/news/a') });
+  assert.equal(ok.status, 307);
+  assert.equal(ok.headers.get('Location'), '/news/a');
+  assert.match(ok.headers.get('Set-Cookie') ?? '', /^exp_preview=good; Path=\/; HttpOnly; SameSite=Lax; Max-Age=600; Secure$/);
+  const evil = await loader({ request: new Request('https://www.example.com/api/preview?token=good&to=https://evil.example') });
+  assert.equal(evil.headers.get('Location'), '/');
+  assert.equal((await loader({ request: new Request('https://www.example.com/api/preview?token=bad') })).status, 401);
+  const exit = await previewExitLoader()({ request: new Request('https://www.example.com/api/preview/exit?to=/b') });
+  assert.equal(exit.headers.get('Location'), '/b');
+  assert.match(exit.headers.get('Set-Cookie') ?? '', /Max-Age=0/);
+});

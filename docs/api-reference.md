@@ -27,6 +27,7 @@ Runs a query for a loader and returns its data with the headers of the page.
   the cookie holds a well-formed token and `previewDocument` is given, that document runs with the variables plus
   `token`; otherwise the normal document runs.
 - The visitor's cookies never go to the API: the client sends only its own credentials.
+- The query gets the loader's `request.signal` (or `signal`): a visitor who leaves cancels it.
 
 Errors of the client (`ExponentialError` and its subclasses) are not caught: let them reach your error boundary, or
 catch them in the loader.
@@ -114,6 +115,7 @@ interface LoaderQueryOptions<TPreviewVariables extends Record<string, unknown> =
     previewDocument?: TypedDocument<unknown, TPreviewVariables> | string;
     overflowCacheControl?: string;
     varyOnCookie?: boolean;
+    signal?: AbortSignal;
 }
 ```
 
@@ -125,6 +127,7 @@ interface LoaderQueryOptions<TPreviewVariables extends Record<string, unknown> =
 | `previewDocument?` | `TypedDocument<unknown, TPreviewVariables> \| string` |  | The document that reads the draft while the preview cookie is there; it gets the variables plus `token`. Without it, a preview request runs the normal document (still private, no-store). |
 | `overflowCacheControl?` | `string` |  | Cache-Control when the tags do not fit into one header (default no-store: nothing caches a page a purge cannot reach). Give e.g. 'public, max-age=60' only if a minute of stale content is acceptable. |
 | `varyOnCookie?` | `boolean` |  | Add Vary: Cookie to public answers too (default false). Previews always get it. Vary: Cookie keeps a browser or proxy from answering a preview request with a stored public page, but splits a shared cache by every cookie; most CDNs ignore it and need a rule that bypasses the cache for the preview cookie instead. |
+| `signal?` | `AbortSignal` |  | Cancels the query (default: the loader's `request.signal`, so a visitor who leaves or a navigation that is replaced stops the request). A cancelled query throws the client's `ExponentialAbortError`. |
 
 **Example**
 
@@ -138,6 +141,7 @@ const options: LoaderQueryOptions = {
   previewDocument: 'query ($alias: String!, $token: String!) { preview(token: $token) { name } }',
   overflowCacheControl: 'public, max-age=60',
   varyOnCookie: false,
+  signal: AbortSignal.timeout(5_000),
 };
 ```
 
@@ -191,12 +195,14 @@ strictest rule:
 
 - `private` or `no-store` in any Cache-Control (or in any CDN cache header), or any `Set-Cookie`, makes the page
   private: `private, no-store`, no tag header, no CDN cache header, `Vary: Cookie`; the cookies are kept.
-- Otherwise Cache-Control is the strictest of the values: `no-cache` wins; `max-age` and the shared lifetime
+- Otherwise Cache-Control is the strictest of the values: `no-cache` wins; `public` stays only when every part has
+  it (one part's `public` never makes the page public); `max-age` and the shared lifetime
   (`s-maxage`, or `max-age` where a part has none) are compared separately; `stale-while-revalidate` and
   `stale-if-error` stay only when every part has them (the shortest); `must-revalidate` and `proxy-revalidate` when
   any part has them; `immutable` only when every part has it.
 - Each CDN cache header (`CDN-Cache-Control` and the others) follows the same rule; a part without it counts with
-  its Cache-Control. `X-Accel-Expires` takes the shortest.
+  its Cache-Control, so `public` again stays only when every part's value has it. `X-Accel-Expires` takes the
+  shortest.
 - The tags of every tag header are joined; tags that do not fit give `no-store` and drop every tag and CDN header.
 - `Vary` is combined; any other header: the later part wins.
 
@@ -218,7 +224,7 @@ export const headers: Route.HeadersFunction = ({ loaderHeaders, parentHeaders })
 
 const merged = mergeHeaders(
   { 'Cache-Control': 'public, max-age=5, s-maxage=3600', 'Cache-Tag': 'c1' },
-  { 'Cache-Control': 's-maxage=60', 'Cache-Tag': 'c2' },
+  { 'Cache-Control': 'public, s-maxage=60', 'Cache-Tag': 'c2' },
 );
 merged.get('Cache-Control'); // 'public, max-age=5, s-maxage=60'
 merged.get('Cache-Tag');     // 'c1,c2'

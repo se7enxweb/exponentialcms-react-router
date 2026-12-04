@@ -45,7 +45,7 @@ The strictest `Cache-Control`:
 | Directive | Result |
 |---|---|
 | `no-cache` | if any part has it, the result is exactly `no-cache` |
-| `public` | kept if any part has it |
+| `public` | only when every part has it: one part's `public` never makes a page with other parts public |
 | `max-age` | the shortest of the parts that have one |
 | `s-maxage` | when any part has one: the shortest shared lifetime, where a part without `s-maxage` counts with its `max-age`; left out when equal to `max-age` |
 | `stale-while-revalidate`, `stale-if-error` | only when every part has it; the shortest |
@@ -57,7 +57,8 @@ Examples:
 
 | Parent | Page | Result |
 |---|---|---|
-| `public, max-age=5, s-maxage=3600` | `s-maxage=60` | `public, max-age=5, s-maxage=60` |
+| `public, max-age=5, s-maxage=3600` | `public, s-maxage=60` | `public, max-age=5, s-maxage=60` |
+| `public, max-age=5, s-maxage=3600` | `s-maxage=60` | `max-age=5, s-maxage=60` (the page did not say `public`) |
 | `public, s-maxage=600` | `no-cache` | `no-cache` |
 | `max-age=60, stale-while-revalidate=10` | `max-age=30` | `max-age=30` |
 | `public, s-maxage=3600` | `private, no-store` | `private, no-store` (no tags) |

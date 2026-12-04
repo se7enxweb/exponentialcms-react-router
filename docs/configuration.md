@@ -15,6 +15,7 @@ const page = await exponentialLoaderQuery({ request }, client, 'query ($alias: S
   previewDocument: 'query ($alias: String!, $token: String!) { node: preview(token: $token) { name } }',
   overflowCacheControl: 'public, max-age=60',
   varyOnCookie: false,
+  signal: AbortSignal.timeout(5_000),
 });
 ```
 
@@ -38,6 +39,7 @@ const page = await exponentialLoaderQuery({ request }, client, 'query ($alias: S
 | `previewDocument` | `TypedDocument \| string` | none | the query for a preview request, run with the variables plus `token`; without it, preview requests run `document` (still private) |
 | `overflowCacheControl` | `string` | `no-store` | `Cache-Control` when the tags do not fit one header (16 000 characters) |
 | `varyOnCookie` | `boolean` | `false` | add `Vary: Cookie` to public answers too (previews always get it) |
+| `signal` | `AbortSignal` | the loader's `request.signal` | cancels the query; a cancelled query throws `ExponentialAbortError` |
 
 Returns `LoaderQueryResult<TData>`:
 

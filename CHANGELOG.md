@@ -2,6 +2,10 @@
 
 ## 1.0.0 (not released yet)
 
+- Added: `exponentialLoaderQuery` passes the loader's `request.signal` (or a `signal` option) to the query, so a visitor
+  who leaves cancels it.
+- Updated: `mergeHeaders` keeps `public` only when every part has it, in Cache-Control and in every CDN cache header: one
+  part's `public` never makes a page with other parts public.
 - Updated: documentation: a guide per topic, deep dives on loaders, headers and resource routes, Remix notes, an API
   reference generated from TSDoc with an example for every export, and 8 runnable examples against a mock site;
   CI type-checks every code block and runs the examples.

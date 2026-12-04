@@ -6,7 +6,7 @@ import { show } from '../_mock/site.js';
 // max-age (browsers) and the shared lifetime (s-maxage, or max-age where a part has none) are compared separately
 const a = mergeHeaders(
   { 'Cache-Control': 'public, max-age=5, s-maxage=3600, stale-while-revalidate=60', 'Cache-Tag': 'ez-all,c58' },
-  { 'Cache-Control': 's-maxage=60, stale-while-revalidate=30', 'Cache-Tag': 'c312,l868' },
+  { 'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=30', 'Cache-Tag': 'c312,l868' },
 );
 show(Object.fromEntries(a));
 assert.equal(a.get('Cache-Control'), 'public, max-age=5, s-maxage=60, stale-while-revalidate=30');
@@ -21,7 +21,12 @@ assert.equal(b.get('Cache-Control'), 'max-age=30, must-revalidate');
 
 // CDN cache headers by the same rule; a part without one counts with its Cache-Control
 const c = mergeHeaders({ 'Cache-Control': 'public, max-age=10', 'CDN-Cache-Control': 'max-age=3600' }, { 'Cache-Control': 'public, max-age=600' });
-assert.equal(c.get('CDN-Cache-Control'), 'public, max-age=600'); // public comes along from the part's Cache-Control
+assert.equal(c.get('CDN-Cache-Control'), 'max-age=600'); // public only when every part's value has it
+
+// one part's public never makes the page public
+const mixed = mergeHeaders({ 'Cache-Control': 'public, s-maxage=3600', 'CDN-Cache-Control': 'public, max-age=3600' }, { 'Cache-Control': 'max-age=30' });
+assert.equal(mixed.get('Cache-Control'), 'max-age=30');
+assert.equal(mixed.get('CDN-Cache-Control'), 'max-age=30');
 assert.equal(mergeHeaders({ 'X-Accel-Expires': '600' }, { 'X-Accel-Expires': '30' }).get('X-Accel-Expires'), '30');
 
 // Vary combined, other headers: the later one wins; null and undefined are skipped

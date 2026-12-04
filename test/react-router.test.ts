@@ -101,7 +101,8 @@ test('mergeHeaders: tags joined, Vary combined, later headers win', () => {
 
 test('mergeHeaders: the strictest Cache-Control, max-age and s-maxage compared separately', () => {
   const cc = (...values: string[]) => mergeHeaders(...values.map((v) => ({ 'Cache-Control': v }))).get('Cache-Control');
-  assert.equal(cc('public, max-age=5, s-maxage=3600', 's-maxage=60'), 'public, max-age=5, s-maxage=60');
+  assert.equal(cc('public, max-age=5, s-maxage=3600', 's-maxage=60'), 'max-age=5, s-maxage=60', 'public only when every part has it');
+  assert.equal(cc('public, max-age=5, s-maxage=3600', 'public, s-maxage=60'), 'public, max-age=5, s-maxage=60');
   assert.equal(cc('no-cache', 'public, max-age=300'), 'no-cache');
   assert.equal(cc('public, max-age=300', 'public, max-age=0'), 'public, max-age=0');
   assert.equal(cc('public, max-age=300', 'public, s-maxage=3600'), 'public, max-age=300', 'the shared lifetime of the first is its max-age');
@@ -137,7 +138,7 @@ test('mergeHeaders: CDN cache headers by the same rule; a part without one count
     { 'Cache-Control': 'public, max-age=300', 'X-Accel-Expires': '120' },
   );
   assert.equal(merged.get('Cache-Control'), 'public, max-age=30');
-  assert.equal(merged.get('CDN-Cache-Control'), 'public, max-age=30', 'the CDN keeps the page no longer than its freshest part');
+  assert.equal(merged.get('CDN-Cache-Control'), 'max-age=30', 'the CDN keeps the page no longer than its freshest part; its own value had no public');
   assert.equal(merged.get('X-Accel-Expires'), '120');
   const noCache = mergeHeaders({ 'CDN-Cache-Control': 'max-age=3600' }, { 'CDN-Cache-Control': 'no-cache' });
   assert.equal(noCache.get('CDN-Cache-Control'), 'no-cache');
@@ -199,4 +200,47 @@ test('webhookAction: 405 with Allow, streamed bodies above the limit, limit chec
   for (const bad of [Number.NaN, 0, -3, 1.5]) {
     assert.throws(() => webhookAction({ secret: 's', invalidate: () => undefined, limitBytes: bad }), TypeError);
   }
+});
+
+test('mergeHeaders: one part\'s public never makes a page with other parts public', () => {
+  // a public layout around a part that does not say public (a personal fragment cached by the browser only)
+  const merged = mergeHeaders(
+    { 'Cache-Control': 'public, max-age=60, s-maxage=3600', 'CDN-Cache-Control': 'public, max-age=3600', 'Cache-Tag': 'c1' },
+    { 'Cache-Control': 'max-age=30' },
+  );
+  assert.equal(merged.get('Cache-Control'), 'max-age=30');
+  assert.equal(merged.get('CDN-Cache-Control'), 'max-age=30', 'public does not come along from the other part');
+  // the CDN header falls back to a part's Cache-Control: its public alone no longer carries over
+  const fallback = mergeHeaders({ 'Cache-Control': 'public, max-age=10', 'CDN-Cache-Control': 'max-age=3600' }, { 'Cache-Control': 'public, max-age=600' });
+  assert.equal(fallback.get('CDN-Cache-Control'), 'max-age=600');
+  assert.equal(fallback.get('Cache-Control'), 'public, max-age=10');
+  // and a private part still makes the whole page private
+  const withPrivate = mergeHeaders({ 'Cache-Control': 'public, s-maxage=3600', 'CDN-Cache-Control': 'public, max-age=3600' }, { 'Cache-Control': 'private' });
+  assert.equal(withPrivate.get('Cache-Control'), 'private, no-store');
+  assert.equal(withPrivate.get('CDN-Cache-Control'), null);
+  assert.equal(withPrivate.get('Vary'), 'Cookie');
+});
+
+test('exponentialLoaderQuery passes the loader request signal (or its own) to the query', async () => {
+  const seen: (AbortSignal | null | undefined)[] = [];
+  const client = createClient({
+    url: 'https://cms.example.com',
+    retry: false,
+    fetch: async (_url, init) => {
+      seen.push(init.signal);
+      if (init.signal?.aborted) throw new DOMException('aborted', 'AbortError');
+      return new Response(JSON.stringify({ data: { node: null } }), { headers: { 'Content-Type': 'application/json' } });
+    },
+  });
+  const leaving = new AbortController();
+  const request = new Request('https://www.example.com/news', { signal: leaving.signal });
+  leaving.abort();
+  await assert.rejects(exponentialLoaderQuery({ request }, client, PAGE, { alias: 'news' }), { name: 'ExponentialAbortError' });
+  const own = new AbortController();
+  own.abort();
+  await assert.rejects(exponentialLoaderQuery({ request: new Request('https://x/') }, client, PAGE, { alias: 'a' }, { signal: own.signal }), { name: 'ExponentialAbortError' });
+  const fine = await exponentialLoaderQuery({ request: new Request('https://x/') }, client, PAGE, { alias: 'a' });
+  assert.deepEqual(fine.data, { node: null });
+  assert.equal(seen.length, 1, 'aborted queries never reach fetch; the plain one does, with a signal');
+  assert.ok(seen[0]);
 });

@@ -28,7 +28,8 @@ Design rules:
 
 - **No import of react-router or Remix.** Types are structural (`LoaderArgsLike`), so the package works with both
   and with every version whose loaders get a Web `Request`.
-- **Private wins.** Nothing in the package may make an answer more public than one of its parts.
+- **Private wins.** Nothing in the package may make an answer more public than one of its parts: `public` survives a
+  merge only when every part has it.
 - **The client does the security work.** Signatures, body limits, token checks, safe redirects and tag rules live in
   `@exponentialcms/client`; this package wires them into routes. Fix such things there.
 

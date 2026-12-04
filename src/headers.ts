@@ -102,7 +102,7 @@ function min(values: (number | undefined)[]): number | undefined {
  * The strictest of several Cache-Control values (none of them private or no-store): no-cache wins; otherwise the
  * shortest max-age for browsers and, separately, the shortest shared lifetime (s-maxage, or max-age where a value has
  * none) for shared caches; stale-while-revalidate and stale-if-error only when every value allows them (the shortest);
- * must-revalidate and proxy-revalidate when any value asks for it; immutable only when every value says so.
+ * must-revalidate and proxy-revalidate when any value asks for it; public and immutable only when every value says so.
  */
 function strictest(values: string[]): string {
   const all = values.map(parse);
@@ -110,7 +110,8 @@ function strictest(values: string[]): string {
     return 'no-cache';
   }
   const out: string[] = [];
-  if (all.some((d) => d.flags.has('public'))) out.push('public');
+  // public only when every part says so: one part's public never makes the others shareable
+  if (all.every((d) => d.flags.has('public'))) out.push('public');
   const browser = all.map((d) => seconds(d, 'max-age'));
   const shared = all.map((d) => seconds(d, 's-maxage') ?? seconds(d, 'max-age'));
   const maxAge = browser.every((v) => v === undefined) ? undefined : min(browser);
@@ -134,12 +135,14 @@ function strictest(values: string[]): string {
  *
  * - `private` or `no-store` in any Cache-Control (or in any CDN cache header), or any `Set-Cookie`, makes the page
  *   private: `private, no-store`, no tag header, no CDN cache header, `Vary: Cookie`; the cookies are kept.
- * - Otherwise Cache-Control is the strictest of the values: `no-cache` wins; `max-age` and the shared lifetime
+ * - Otherwise Cache-Control is the strictest of the values: `no-cache` wins; `public` stays only when every part has
+ *   it (one part's `public` never makes the page public); `max-age` and the shared lifetime
  *   (`s-maxage`, or `max-age` where a part has none) are compared separately; `stale-while-revalidate` and
  *   `stale-if-error` stay only when every part has them (the shortest); `must-revalidate` and `proxy-revalidate` when
  *   any part has them; `immutable` only when every part has it.
  * - Each CDN cache header (`CDN-Cache-Control` and the others) follows the same rule; a part without it counts with
- *   its Cache-Control. `X-Accel-Expires` takes the shortest.
+ *   its Cache-Control, so `public` again stays only when every part's value has it. `X-Accel-Expires` takes the
+ *   shortest.
  * - The tags of every tag header are joined; tags that do not fit give `no-store` and drop every tag and CDN header.
  * - `Vary` is combined; any other header: the later part wins.
  *
@@ -154,7 +157,7 @@ function strictest(values: string[]): string {
  *
  * const merged = mergeHeaders(
  *   { 'Cache-Control': 'public, max-age=5, s-maxage=3600', 'Cache-Tag': 'c1' },
- *   { 'Cache-Control': 's-maxage=60', 'Cache-Tag': 'c2' },
+ *   { 'Cache-Control': 'public, s-maxage=60', 'Cache-Tag': 'c2' },
  * );
  * merged.get('Cache-Control'); // 'public, max-age=5, s-maxage=60'
  * merged.get('Cache-Tag');     // 'c1,c2'

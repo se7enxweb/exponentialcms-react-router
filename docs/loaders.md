@@ -126,10 +126,22 @@ const DRAFT_QUERY = 'query Draft($alias: String!, $token: String!) { node: previ
 The draft query gets every variable of the page query plus `token`. It must declare `$token`; variables it does not
 declare are ignored by GraphQL, so it may leave out the ones it does not need. See [resource-routes.md](resource-routes.md) for the routes that set the cookie.
 
+## Cancelling
+
+The query gets the loader's `request.signal`: when the visitor leaves, or React Router replaces the navigation, the
+request to Exponential stops and the loader throws the client's `ExponentialAbortError` (React Router ignores a
+cancelled loader). Pass `signal` to use another one, for example a deadline:
+
+```ts
+import { exponentialLoaderQuery } from '@exponentialcms/react-router';
+
+const page = await exponentialLoaderQuery({ request }, client, 'query ($alias: String!) { node(urlAlias: $alias) { name } }', { alias: 'news' }, {
+  signal: AbortSignal.any([request.signal, AbortSignal.timeout(5_000)]),
+});
+```
+
 ## Limits
 
-- The helper passes no abort signal to the client: a visitor who leaves does not cancel the request. Use a client with
-  a short `timeoutMs` for pages.
 - Any value of the preview cookie makes the page private. A visitor who has a stale cookie gets private pages until it
   expires (10 minutes by default) or `/api/preview/exit` drops it.
 - `cacheTags` of a preview is empty by design: a draft must never be tagged in a shared cache.

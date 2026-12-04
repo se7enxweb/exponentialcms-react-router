@@ -39,6 +39,7 @@ export interface LoaderArgsLike {
  *   previewDocument: 'query ($alias: String!, $token: String!) { preview(token: $token) { name } }',
  *   overflowCacheControl: 'public, max-age=60',
  *   varyOnCookie: false,
+ *   signal: AbortSignal.timeout(5_000),
  * };
  * ```
  */
@@ -65,6 +66,11 @@ export interface LoaderQueryOptions<TPreviewVariables extends Record<string, unk
    * most CDNs ignore it and need a rule that bypasses the cache for the preview cookie instead.
    */
   varyOnCookie?: boolean;
+  /**
+   * Cancels the query (default: the loader's `request.signal`, so a visitor who leaves or a navigation that is
+   * replaced stops the request). A cancelled query throws the client's `ExponentialAbortError`.
+   */
+  signal?: AbortSignal;
 }
 
 /**
@@ -107,6 +113,7 @@ export interface LoaderQueryResult<TData> {
  *   the cookie holds a well-formed token and `previewDocument` is given, that document runs with the variables plus
  *   `token`; otherwise the normal document runs.
  * - The visitor's cookies never go to the API: the client sends only its own credentials.
+ * - The query gets the loader's `request.signal` (or `signal`): a visitor who leaves cancels it.
  *
  * Errors of the client (`ExponentialError` and its subclasses) are not caught: let them reach your error boundary, or
  * catch them in the loader.
@@ -143,19 +150,20 @@ export async function exponentialLoaderQuery<TData = unknown, TVariables extends
   variables?: TVariables,
   options: LoaderQueryOptions = {},
 ): Promise<LoaderQueryResult<TData>> {
+  const signal = options.signal ?? args.request.signal;
   const cookieName = options.previewCookie ?? PREVIEW_COOKIE;
   const cookiePresent = readCookie(args.request.headers.get('Cookie'), cookieName) !== undefined;
   if (cookiePresent) {
     const token = previewTokenFromRequest(args.request, cookieName);
     const result =
       token !== undefined && options.previewDocument !== undefined
-        ? await client.execute<TData>(options.previewDocument as string, { ...(variables ?? {}), token })
-        : await client.execute<TData, TVariables>(document, variables);
+        ? await client.execute<TData>(options.previewDocument as string, { ...(variables ?? {}), token }, { signal })
+        : await client.execute<TData, TVariables>(document, variables, { signal });
     const headers = new Headers();
     makePrivate(headers);
     return { data: result.data, headers, cacheTags: [], preview: true };
   }
-  const result = await client.execute<TData, TVariables>(document, variables);
+  const result = await client.execute<TData, TVariables>(document, variables, { signal });
   const headers = tagHeaders(result.cacheTags, options.cdn ?? 'exponential', options.prefix ?? '', options.overflowCacheControl);
   if (options.varyOnCookie) headers.append('Vary', 'Cookie');
   return {

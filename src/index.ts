@@ -9,3 +9,5 @@ export type { LoaderArgsLike, LoaderQueryOptions, LoaderQueryResult } from './lo
 export { mergeHeaders, tagHeaderName, tagHeaders } from './headers.js';
 export { DEFAULT_BODY_LIMIT, previewExitLoader, previewLoader, webhookAction } from './routes.js';
 export type { WebhookActionOptions } from './routes.js';
+export { ExpImage, RichText, routerLink, safeImageUrl } from './components.js';
+export type { ExpImageProps, ImageValue, RichTextComponents, RichTextProps, RouterLinkComponent } from './components.js';

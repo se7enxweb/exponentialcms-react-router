@@ -1,6 +1,7 @@
 // Ambient names the documentation's code blocks may use without setting them up first (scripts/check-doc-blocks.mjs
 // type-checks every block with these files). Each stands for something your own application has.
 import type { ExponentialClient } from '@exponentialcms/client';
+import type { ReactNode } from 'react';
 import type { ActionFunctionArgs, HeadersFunction as RouterHeadersFunction, LoaderFunctionArgs } from 'react-router';
 
 declare global {
@@ -24,6 +25,12 @@ declare global {
   const PAGE: string;
   /** The preview query of the README's examples. */
   const PREVIEW: string;
+  /** React Router's Link (`import { Link } from 'react-router'`), reduced to the props the docs use. */
+  function RouterLinkTo(props: { to: string; title?: string; children?: ReactNode }): ReactNode;
+  /** A component of your application that shows an embedded object by its id. */
+  function EmbeddedObject(props: { id: number | undefined }): ReactNode;
+  /** A link component of your router (Next.js Link, React Router Link). */
+  function RouterLink(props: { href: string; children?: ReactNode }): ReactNode;
 }
 
 export {};

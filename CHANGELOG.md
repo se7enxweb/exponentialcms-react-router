@@ -5,6 +5,8 @@
 The first release on npm. The GitHub tag v1.0.0 marks an earlier state of this work and was never published
 to npm; everything since the start of the package is listed here.
 
+- Updated: The development pin of @exponentialcms/client follows its main branch (378605d): a content event now
+  also purges the tag `dq` (the client's `tagsForEvent()`), and the webhook test expects it.
 - Added: `RichText`, `ExpImage` and `safeImageUrl`, the components of `@exponentialcms/react`, and `routerLink(Link)`,
   which renders links into the site with React Router's `Link` and every other link as a plain `<a>`.
   `@exponentialcms/react`, `@exponentialcms/richtext` and `react` are peers now.

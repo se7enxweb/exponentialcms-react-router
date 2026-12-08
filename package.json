@@ -75,7 +75,7 @@
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
-    "@exponentialcms/client": "github:se7enxweb/exponentialcms-client#256ce389e90450424caa13b1e97e18ad2d838932",
+    "@exponentialcms/client": "github:se7enxweb/exponentialcms-client#378605dfd8cb63299cffa4bc430923178e505ab4",
     "@exponentialcms/react": "github:se7enxweb/exponentialcms-react#6ae244b39457edd6c222e3b8bf650a2b67bf1644",
     "@exponentialcms/richtext": "github:se7enxweb/exponentialcms-richtext#9b002f45ecdb6d4340e08b15c1250a5f81516e12",
     "@types/node": "20.19.43",

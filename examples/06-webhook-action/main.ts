@@ -25,7 +25,7 @@ const body = JSON.stringify({
 const ok = await action({ request: await delivery(body, 'd1') });
 show(ok.status, purged);
 assert.equal(ok.status, 204);
-assert.deepEqual(purged[0], ['c312', 'l868', 'pl556', 'l556']);
+assert.deepEqual(purged[0], ['c312', 'l868', 'pl556', 'l556', 'p556', 'dq']);
 
 // the same delivery again (the sender retried): 200, nothing purged
 assert.equal((await action({ request: await delivery(body, 'd1') })).status, 200);

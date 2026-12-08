@@ -58,8 +58,10 @@ as `EXPONENTIAL_WEBHOOK_SECRET`.
 | a delivery id this process has seen | 200 `duplicate` |
 | otherwise | `invalidate(tags, event)`, then `onEvent`, then 204 |
 
-The tags of an event: `c<object>`, `l<node>` for its nodes, `pl<parent>` and `l<parent>` for its parents (old and new
-for a move); `ez-all` for `clear` or an event without ids; none for `ping`. Each gets `tagPrefix`.
+The tags of an event are Exponential's own purge tags: `c<object>`, `l<node>` for its nodes, `pl<parent>`, `l<parent>`
+and `p<parent>` for its parents (old and new for a move), `p<node>` for the nodes of its paths when it names them, and
+`dq` (search answers) for every kind that changes content; `ez-all` for `clear` or an event without ids; none for
+`ping`. Each gets `tagPrefix`.
 
 ### Purging
 

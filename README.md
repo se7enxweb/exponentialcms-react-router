@@ -14,9 +14,6 @@ structural, so the package does not depend on react-router.
 npm i @exponentialcms/react-router @exponentialcms/client @exponentialcms/react @exponentialcms/richtext
 ```
 
-> Not on npm yet: until the first release, install from GitHub instead:
-> `npm i github:se7enxweb/exponentialcms-react-router github:se7enxweb/exponentialcms-client github:se7enxweb/exponentialcms-react github:se7enxweb/exponentialcms-richtext`.
-
 Peer dependencies: `@exponentialcms/client` ^1.0.0, `@exponentialcms/react` ^1.0.0 and `@exponentialcms/richtext`
 ^1.0.0 (the components), `react` 18 or later. React Router 7 or Remix 2 (not a dependency). Exponential 6.0 or later
 with the GraphQL API switched on. More: [docs/installation.md](docs/installation.md).

@@ -1,6 +1,6 @@
 {
   "name": "@exponentialcms/react-router",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "React Router 7 (framework mode) and Remix integration for the Exponential CMS: queries in loaders with the purge tags of the page, header merging for routes, the webhook action, the draft preview loaders, and the rich text and image components with a React Router link adapter.",
   "keywords": [
     "exponential",

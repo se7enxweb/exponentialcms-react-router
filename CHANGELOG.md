@@ -1,10 +1,20 @@
 # Changelog
 
-## Unreleased
+## 1.0.3 (2026-12-10)
+
+- Updated: Published from GitHub Actions with npm provenance: the package page on npmjs.com links the commit
+  and the workflow run that built this version. The code is the same as in 1.0.2.
+
+## 1.0.2 (2026-12-09)
 
 The first release on npm. The GitHub tag v1.0.0 marks an earlier state of this work and was never published
 to npm; everything since the start of the package is listed here.
 
+- Updated: The examples and the caching guides expect the purge tags Exponential sends with an event: besides
+  `c<object>`, `l<node>`, `pl<parent>` and `l<parent>`, also `p<parent>` (lists deeper than the children) and `dq`
+  (search answers), as the client's `tagsForEvent()` returns them.
+- Updated: The development pin of @exponentialcms/client follows its main branch (378605d): a content event now
+  also purges the tag `dq` (the client's `tagsForEvent()`), and the webhook test expects it.
 - Added: `RichText`, `ExpImage` and `safeImageUrl`, the components of `@exponentialcms/react`, and `routerLink(Link)`,
   which renders links into the site with React Router's `Link` and every other link as a plain `<a>`.
   `@exponentialcms/react`, `@exponentialcms/richtext` and `react` are peers now.

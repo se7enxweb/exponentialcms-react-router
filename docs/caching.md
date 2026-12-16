@@ -28,7 +28,7 @@ export const action = webhookAction({ secret: process.env['EXPONENTIAL_WEBHOOK_S
 ```text
 visitor ──> CDN ──(miss)──> React Router loader ──> Exponential /api/graphql
                  <── page + Cache-Tag: ez-all,c312,l868,pl556 ──┘
-editor publishes ──> Exponential event journal ──> webhook ──> /api/revalidate ──> CDN purge c312 l868 pl556 l556
+editor publishes ──> Exponential event journal ──> webhook ──> /api/revalidate ──> CDN purge c312 l868 pl556 l556 p556 dq
 ```
 
 1. Every answer of the API names the purge tags of what it shows.
@@ -46,8 +46,9 @@ editor publishes ──> Exponential event journal ──> webhook ──> /api/
 | `ct<class>`, `s<section>` | its class and section |
 | `dq` | a search on the page |
 
-An event purges `c<object>`, `l<node>`, `pl<parent>` and `l<parent>`. A page that lists search results is not reached
-by those: give it a short lifetime, or purge `dq` on every event in your `invalidate`.
+An event purges `c<object>`, `l<node>`, `pl<parent>`, `l<parent>` and `p<parent>` (and `p<node>` for the nodes of its
+paths when it names them), and `dq` for every kind that changes content, so pages with search results and lists deeper
+than the children are purged too.
 
 ## CDN notes
 

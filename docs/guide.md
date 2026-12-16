@@ -108,7 +108,7 @@ export const action = webhookAction({ secret: process.env.EXPONENTIAL_WEBHOOK_SE
 ```
 
 reads the body raw (1 MB by default, `limitBytes`; 413 beyond), checks the signature and timestamp (401), drops a
-repeated delivery and calls `invalidate` with the event's tags (`c<object>`, `l<node>`, `pl<parent>`, `ez-all`).
+repeated delivery and calls `invalidate` with the event's tags (`c<object>`, `l<node>`, `pl<parent>`, `p<parent>`, `dq`, or `ez-all`).
 Anything but POST answers 405. An error of `invalidate` is thrown, so React Router answers 500 and the event is sent
 again. Purge functions for Cloudflare and Netlify are in `@exponentialcms/edge` (`cloudflarePurgeTags`,
 `netlifyPurge`).

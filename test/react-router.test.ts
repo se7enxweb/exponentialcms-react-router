@@ -162,7 +162,7 @@ test('webhookAction: POST only, raw body, signature, limit', async () => {
   const signed = (b: string, sig: string) =>
     new Request('https://x/api/revalidate', { method: 'POST', body: b, headers: { 'X-Exponential-Timestamp': ts, 'X-Exponential-Signature': sig } });
   assert.equal((await action({ request: signed(body, await signWebhook('s', ts, body)), params: {} })).status, 204);
-  assert.deepEqual(dropped, ['c3', 'l5']);
+  assert.deepEqual(dropped, ['c3', 'l5', 'dq']);
   assert.equal((await action({ request: signed(body, await signWebhook('x', ts, body)) })).status, 401);
   assert.equal((await action({ request: new Request('https://x/api/revalidate') })).status, 405);
   assert.equal((await action({ request: signed('x'.repeat(600), 'v1=x') })).status, 413);
